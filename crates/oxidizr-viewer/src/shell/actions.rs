@@ -653,13 +653,24 @@ impl Viewer {
                 });
                 ui.horizontal(|ui| {
                     ui.label("Rank sep:");
-                    ui.add(egui::DragValue::new(&mut params.rank_separation).range(0..=1000));
+                    integer_drag(ui, "rank", &mut params.rank_separation);
                     ui.label("Node sep:");
-                    ui.add(egui::DragValue::new(&mut params.node_separation).range(0..=1000));
+                    integer_drag(ui, "node", &mut params.node_separation);
                     ui.label("Edge sep:");
-                    ui.add(egui::DragValue::new(&mut params.edge_separation).range(0..=1000));
+                    integer_drag(ui, "edge", &mut params.edge_separation);
                 });
                 ui.checkbox(&mut params.vertices, "Route vertices");
+                //: Edits land in the SESSION dialog state AT ONCE: the
+                // next frame re-reads `self.layout_params`, so without this
+                // write-back every edit is undone by the re-seed — and for
+                // the `DragValue`s the re-seed also invalidates their edit
+                // buffer (value mismatch), so a typed DIGIT vanished
+                // keystroke by keystroke while a non-digit (no parse, no
+                // update, no mismatch) sat in the field: the reported
+                // "anything but numbers" (issue #3). Apply and "Remember in
+                // view" below stay the moments that RUN the engine and
+                // PERSIST to the per-view cache / the stored view.
+                self.layout_params = params;
                 // Pins are the session overlay's element positions; a
                 // pinned run holds them exactly and can only run on
                 // the built-in engine (its coordinate pass is the one
@@ -794,5 +805,169 @@ impl Viewer {
                 ),
             );
         }
+    }
+}
+
+/// The layout dialog's count fields: a `DragValue` (drag + click to edit,
+/// clamped to 0-1000) whose text-edit phase accepts DIGITS ONLY — the
+/// issue #3 ask that any other character be forbidden. egui's `TextEdit`
+/// consumes the text events DURING its own pass, so the raw stream is
+/// filtered BEFORE the widget, gated on the PREVIOUS frame's focus (a
+/// field clicked into this frame has no keystroke to lose yet; the flag
+/// rides `ui.data` under a global `salt`-keyed id). Paste is egui's own
+/// event — filtering typed text alone would let `-abc` walk straight in.
+/// Backspace/arrows/Tab and the drag itself flow through untouched.
+fn integer_drag(ui: &mut egui::Ui, salt: &str, value: &mut i32) -> egui::Response {
+    let editing = egui::Id::unique(("integer-drag", salt));
+    if ui
+        .data(|data| data.get_temp::<bool>(editing))
+        .unwrap_or(false)
+    {
+        ui.input_mut(|input| input.events.retain(accepts_integer_edit));
+    }
+    let response = ui.add(egui::DragValue::new(value).range(0..=1000));
+    // Read the focus OUTSIDE the data lock: Response::has_focus reaches
+    // for the context too, and egui's context lock is not re-entrant
+    // (the nested write deadlocks — paid in this test's first run).
+    let focused = response.has_focus();
+    ui.data_mut(|data| data.insert_temp(editing, focused));
+    response
+}
+
+/// The gate [`integer_drag`] applies to the raw event stream: typed text
+/// must be all ASCII digits (no sign, no decimal point — the value is a
+/// count), a paste must be all digits too (empty passes: it changes
+/// nothing), and every other event — keys, modifiers, pointer — flows
+/// through untouched.
+fn accepts_integer_edit(event: &egui::Event) -> bool {
+    match event {
+        egui::Event::Text(text) | egui::Event::Paste(text) => {
+            text.chars().all(|c| c.is_ascii_digit())
+        }
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{accepts_integer_edit, integer_drag};
+    use eframe::egui;
+    use std::cell::Cell;
+
+    #[test]
+    fn integer_edit_takes_digits_and_refuses_the_rest() {
+        let typed = |s: &str| egui::Event::Text(s.to_string());
+        assert!(accepts_integer_edit(&typed("4")));
+        assert!(accepts_integer_edit(&typed("1000")));
+        // The empty Text event (IME dead keys) changes nothing: passes.
+        assert!(accepts_integer_edit(&typed("")));
+        for bad in ["a", "4a", "-4", "4.2", "1 0", "e5", "٣"] {
+            assert!(
+                !accepts_integer_edit(&typed(bad)),
+                "{bad:?} must not reach the count field"
+            );
+        }
+        // Paste: digits pass, anything else is refused whole.
+        assert!(accepts_integer_edit(&egui::Event::Paste("100".to_string())));
+        assert!(!accepts_integer_edit(&egui::Event::Paste(
+            "42px".to_string()
+        )));
+        // Keys (backspace, tab, arrows) and pointers are never filtered.
+        assert!(accepts_integer_edit(&egui::Event::Key {
+            key: egui::Key::Backspace,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }));
+    }
+
+    /// Recurse a (possibly nested) shape tree into the galley texts it
+    /// paints — the headless evidence of what the field's buffer holds.
+    fn galley_texts(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(text) => out.push(text.galley.text().to_string()),
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    galley_texts(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// End-to-end over the REAL widget (headless `egui::Context`, no
+    /// window): a focused field fed keystrokes — digits edit the live
+    /// value, letters never enter the buffer. Issue #3 both ways: numbers
+    /// must work, everything else must not.
+    #[allow(clippy::unwrap_used)]
+    #[test]
+    fn integer_drag_types_digits_and_eats_letters() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(400.0, 200.0));
+        let mut value = 100_i32;
+        let widget: Cell<Option<egui::Id>> = Cell::new(None);
+        // One frame: run `integer_drag` with `events`, return its painted
+        // galley texts, and capture the widget id (focus = a click landed).
+        let frame = |value: &mut i32, events: Vec<egui::Event>| -> Vec<String> {
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let response = integer_drag(ui, "rank", value);
+                    widget.set(widget.get().or(Some(response.id)));
+                },
+            );
+            let mut texts = Vec::new();
+            for clipped in &output.shapes {
+                galley_texts(&clipped.shape, &mut texts);
+            }
+            // 0.37 passes must be closed explicitly, or their deltas keep
+            // the context locked for the next frame.
+            output.drop_without_applying_deltas();
+            texts
+        };
+        frame(&mut value, vec![]);
+        let id = widget.get().unwrap();
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        // Headless focus carries no select-all (a click would add one), so
+        // clear the buffer the way a user would: Backspaces flow through
+        // the filter untouched.
+        let backspace = || egui::Event::Key {
+            key: egui::Key::Backspace,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut value, vec![backspace(), backspace(), backspace()]);
+        // Digits edit the live value ("4", then "2" -> 42).
+        let texts = frame(&mut value, vec![egui::Event::Text("4".to_string())]);
+        assert!(texts.iter().any(|t| t == "4"), "texts: {texts:?}");
+        assert_eq!(value, 4, "update_while_editing feeds the value");
+        assert!(
+            frame(&mut value, vec![egui::Event::Text("2".to_string())])
+                .iter()
+                .any(|t| t == "42")
+        );
+        assert_eq!(value, 42);
+        // Letters are refused: the buffer never holds one, and the value
+        // stays put — the reported "I can write anything" is now false.
+        let texts = frame(
+            &mut value,
+            vec![
+                egui::Event::Text("a".to_string()),
+                egui::Event::Paste("9x".to_string()),
+            ],
+        );
+        assert!(
+            !texts.iter().any(|t| t.contains('a') || t.contains('x')),
+            "letters entered the field: {texts:?}"
+        );
+        assert!(texts.iter().any(|t| t == "42"), "buffer lost: {texts:?}");
+        assert_eq!(value, 42, "refused input changes nothing");
     }
 }
