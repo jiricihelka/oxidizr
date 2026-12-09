@@ -35,6 +35,7 @@ subdir README (policy: [process/notes-policy.md](process/notes-policy.md)).
 | [epaint-037-font-stack.md](pitfalls/epaint-037-font-stack.md) | epaint 0.37: `default_fonts` OFF by default; skrifa-not-ab_glyph ⇒ companion-dep glyph outlines |
 | [notify-windows-modify-any.md](pitfalls/notify-windows-modify-any.md) | notify 8 Windows backend: plain writes are `Modify(Any)` never `Modify(Data)` ⇒ reload edges dead on Windows CI; hash layer is the contract; `#[cfg]` illegal in `matches!` patterns |
 | [f64-signum-zero-is-one.md](pitfalls/f64-signum-zero-is-one.md) | `f64::signum(0.0) == 1.0` — side-of-line predicates need a hand-rolled three-way sign or touching routes count as crossings |
+| [relationship-view-has-no-label-xy.md](pitfalls/relationship-view-has-no-label-xy.md) | relationship labels have NO x/y in the format — `position` 0–100 along the line is the only dial; scene honors style-position only (gap) |
 
 ## testing/ — test architecture ([index](testing/README.md))
 

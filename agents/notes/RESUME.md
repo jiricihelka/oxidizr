@@ -1,4 +1,22 @@
-# RESUME — session checkpoint (updated 2026-11-28, **PHASE 7 CLOSED — waves M0…M7 all DONE and committed (`f14b7b0` plan, `387f452` M0 … close commit; no tag by design). Previous arcs: P6 CLOSED 2026-11-28 (`9c4a4bf`…`41f9ddf`, no tag); P5R CLOSED 2026-11-26, tag `v0.5.0` LOCAL. Never pushed — push/publish stay the user's call. NO open work items on the agent side.**)
+# RESUME — session checkpoint (updated 2026-12-09, **PHASE 7 CLOSED — waves M0…M7 all DONE and committed (`f14b7b0` plan, `387f452` M0 … `a340d2b` close commit; no tag by design). Previous arcs: P6 CLOSED 2026-11-28 (`9c4a4bf`…`41f9ddf`, no tag); P5R CLOSED 2026-11-26, tag `v0.5.0` LOCAL. Never pushed — push/publish stay the user's call**)
+
+## Open threads (2026-12-09)
+
+- **Issue #1 "Text overlaps" is FIXED on branch `1-text-overlaps`**
+  (commit `537c64e`, branched from `a340d2b`, ahead 1, NOT pushed):
+  paint-time label dodge — element boxes + painted text claim rects,
+  each edge-label plate drops straight down clear of its claims
+  (deterministic, `place_label_plate` in `paint.rs`); 3 new tests,
+  viewer suite + FULL gate green, bless NO-OP. Merging closes #1
+  (message carries `fix #1`). NOTE: that branch's commits also update
+  the journals (RESUME) — expect a trivial conflict when merging.
+- **Approved todo, explicitly NOT implemented: manual relationship-label
+  placement along the route** (drag → `RelationshipView.position` 0–100,
+  the ONLY label dial the format has — NO x/y exists, verified against
+  the pinned `RelationshipView.java`; note
+  `notes/pitfalls/relationship-view-has-no-label-xy.md`). Full item:
+  PLAN.md "Post-7 backlog". Prereq when it starts: scene honors the
+  per-view `position` (reads the STYLE value only today).
 
 ## What P7 delivered (evidence in `build/PHASE_7.md` wave rows — do not re-derive)
 

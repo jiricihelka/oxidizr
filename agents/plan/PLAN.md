@@ -150,6 +150,22 @@ configuration goes per-view, with an opt-in write-back of the standard
 superseded; P3-D1 default-tree zero-dep promise preserved; F15 signed
 off. No tag at close. Decisions + waves: `build/PHASE_7.md`.
 
+## Post-7 backlog (added 2026-12-09 — approved, unphased)
+
+- **Manual relationship-label placement, along-route** — user-approved
+  2026-12-09, explicitly DEFERRED (not implemented). Drag an arrow's label
+  along its route; the drop point becomes the standard
+  `RelationshipView.position` (0–100, already byte-round-tripped) — this is
+  exactly what the official UI persists; the format has NO label x/y
+  (verified against the pinned `RelationshipView.java`; free-float
+  persistence would be a silent-loss deviation — note
+  `notes/pitfalls/relationship-view-has-no-label-xy.md`). Prereq: the scene
+  must honor the per-view `position` (it reads the STYLE value only today;
+  style-vs-view precedence to be decided from `structurizr-ui.js`). Label
+  hit rects come free from the paint-time dodge pass (`place_label_plate`,
+  branch `1-text-overlaps`). Viewer-local free-float (per-view cache) is a
+  separate decision if ever wanted.
+
 ## Out of scope for this roadmap
 
 Server/lite/playground/web-UI equivalents, MCP server, static-site/PNG/SVG export,
