@@ -513,6 +513,7 @@ impl Viewer {
                 if ui
                     .add_enabled(enabled, egui::Button::new(label))
                     .on_hover_text(tip)
+                    .on_disabled_hover_text("select at least two boxes")
                     .clicked()
                 {
                     let ids = ids.clone();
@@ -532,6 +533,7 @@ impl Viewer {
                 if ui
                     .add_enabled(enabled, egui::Button::new(label))
                     .on_hover_text(tip)
+                    .on_disabled_hover_text("select at least three boxes")
                     .clicked()
                 {
                     let ids = ids.clone();
@@ -601,6 +603,7 @@ impl Viewer {
     /// viewer cache; "Remember in view" writes the five standard
     /// fields back into the STORED view — one undoable model step
     /// through the same gate every other model edit rides.
+    #[allow(clippy::too_many_lines)] // the dialog: one flat block per visible row
     pub(super) fn layout_window(&mut self, ctx: &egui::Context) {
         if !self.toggles.layout {
             return;
@@ -659,7 +662,12 @@ impl Viewer {
                     ui.label("Edge sep:");
                     integer_drag(ui, "edge", &mut params.edge_separation);
                 });
-                ui.checkbox(&mut params.vertices, "Route vertices");
+                ui.checkbox(&mut params.vertices, "Route vertices").on_hover_text(
+                    "checked: the engine routes the arrows too, adding \
+                     bend points so they avoid the boxes; unchecked: \
+                     only the boxes are placed and the arrows stay \
+                     straight",
+                );
                 //: Edits land in the SESSION dialog state AT ONCE: the
                 // next frame re-reads `self.layout_params`, so without this
                 // write-back every edit is undone by the re-seed — and for
