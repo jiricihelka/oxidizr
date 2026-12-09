@@ -73,6 +73,10 @@ pub(crate) const INSERT_DOT_PX: f32 = 3.0;
 /// selected edge — the reconnect grabs.
 pub(crate) const ENDPOINT_HANDLE_PX: f32 = 4.0;
 
+/// Minimum clearance in SCREEN px a shifted edge-label plate keeps from
+/// everything already claimed while de-overlapping.
+pub(crate) const LABEL_CLEAR_PX: f32 = 2.0;
+
 /// What the shell selects (id-based so the selection survives scene
 /// rebuilds across zoom-band/filter changes).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,15 +86,6 @@ pub enum Selection {
     Items(Vec<Id>),
     /// A relationship polyline — a [`Scene::edges`] entry with this id.
     Edge(Id),
-}
-
-/// Text style bundle for the box/edge text passes (keeps the helpers
-/// within the pedantic argument budget).
-#[derive(Clone, Copy)]
-struct TextStyle {
-    px: f32,
-    ink: Color32,
-    wrap: f32,
 }
 
 /// Inputs of one [`paint_scene`] call.
@@ -118,7 +113,10 @@ pub struct PaintOptions<'a> {
 /// items, edges and the selection accent — the layer order the official UI
 /// paints (boundaries under boxes, arrows over boxes):
 /// every galley is EMITTED LAST (two lanes, geometry then text), so a
-/// later box never paints over an earlier box's label.
+/// later box never paints over an earlier box's label. Edge labels also
+/// DODGE: each plate is dropped below the boxes and earlier text/labels
+/// it would cover ([`place_label_plate`]), so parallel arrows' texts
+/// stack readably instead of merging at one shared route midpoint.
 #[must_use]
 pub fn paint_scene(
     scene: &Scene,
@@ -135,19 +133,36 @@ pub fn paint_scene(
     let mut geometry = vec![Shape::rect_filled(options.screen, 0.0, background)];
     let mut text: Vec<Shape> = Vec::new();
     let mut layer = Vec::new();
+    //: The rects edge labels may NOT sit on: element boxes and every
+    // galley painted so far (element and boundary text). Each edge
+    // label is placed against this set and then joins it, so several
+    // arrows between one pair of boxes — the shape auto layout routes
+    // produce — STACK their texts instead of painting them into each
+    // other. Paint order fixes the outcome: deterministic per scene.
+    let mut claimed: Vec<ERect> = Vec::new();
     for boundary in &scene.boundaries {
         layer.clear();
         paint_boundary(&mut layer, boundary, viewport, fonts, options);
+        claim_text(&layer, &mut claimed);
         split_text(&mut layer, &mut geometry, &mut text);
     }
     for item in &scene.items {
         layer.clear();
         paint_item(&mut layer, item, viewport, fonts, options);
+        claim_item(&layer, item.rect, viewport, &mut claimed);
         split_text(&mut layer, &mut geometry, &mut text);
     }
     for edge in &scene.edges {
         layer.clear();
-        paint_edge(&mut layer, edge, viewport, fonts, background, options);
+        paint_edge(
+            &mut layer,
+            edge,
+            viewport,
+            fonts,
+            background,
+            options,
+            &mut claimed,
+        );
         split_text(&mut layer, &mut geometry, &mut text);
     }
     geometry.extend(text);
@@ -303,6 +318,7 @@ fn paint_edge(
     fonts: &mut FontsView<'_>,
     background: Color32,
     options: &PaintOptions<'_>,
+    claimed: &mut Vec<ERect>,
 ) {
     if edge.points.len() < 2 {
         return;
@@ -374,18 +390,30 @@ fn paint_edge(
             .flatten()
             .map(String::as_str)
             .collect();
-        edge_label(
-            out,
-            fonts,
-            at,
-            &lines,
-            &TextStyle {
-                px,
-                ink: color,
-                wrap: scaled_px(edge.label_width, viewport).max(16.0),
-            },
-            background,
+        let gap = px * 0.2;
+        let galleys: Vec<Arc<epaint::Galley>> = lines
+            .iter()
+            .map(|line| {
+                fonts.layout(
+                    line.to_string(),
+                    FontId::proportional(px),
+                    color,
+                    scaled_px(edge.label_width, viewport).max(16.0),
+                )
+            })
+            .collect();
+        //: the plate is placed against everything painted before it
+        // (element boxes, element/boundary text, earlier labels) and
+        // then claims its spot: the label DODGES instead of painting
+        // through, which is what keeps parallel arrows' texts readable.
+        let placed = place_label_plate(
+            ERect::from_center_size(at, label_plate(&galleys, gap)),
+            claimed,
         );
+        if !galleys.is_empty() {
+            claimed.push(placed);
+        }
+        edge_label(out, placed.center(), &galleys, gap, background);
     }
     if let Some(order) = &edge.order
         && px >= MIN_TEXT_PX
@@ -736,36 +764,93 @@ fn text_block(
 
 /// Edge label (description + metadata) with a readable background plate,
 /// centred at `at`.
+/// Paint one edge label at `at` from PRE-LAID galleys. The plate is
+/// sized and placed BEFORE painting (see [`place_label_plate`]) so the
+/// text can dodge what is already claimed; the plate fill and stacked
+/// lines keep the exact look of the old always-at-midpoint label.
 fn edge_label(
     out: &mut Vec<Shape>,
-    fonts: &mut FontsView<'_>,
     at: Pos2,
-    lines: &[&str],
-    style: &TextStyle,
+    galleys: &[Arc<epaint::Galley>],
+    gap: f32,
     background: Color32,
 ) {
-    if lines.is_empty() {
+    if galleys.is_empty() {
         return;
     }
-    let (px, ink, wrap) = (style.px, style.ink, style.wrap);
-    let galleys: Vec<Arc<epaint::Galley>> = lines
-        .iter()
-        .map(|line| fonts.layout(line.to_string(), FontId::proportional(px), ink, wrap))
-        .collect();
-    let gap = style.px * 0.2;
+    let size = label_plate(galleys, gap);
+    let plate = ERect::from_center_size(at, size);
+    out.push(Shape::rect_filled(plate, 1.0, with_opacity(background, 80)));
+    let mut y = at.y - (size.y - 4.0) / 2.0;
+    for galley in galleys {
+        let height = galley.size().y;
+        let pos = pos2(at.x, y);
+        out.push(galley_shape(Align2::CENTER_TOP, pos, galley.clone()));
+        y += height + gap;
+    }
+}
+
+/// The plate a label occupies: widest galley + 6 px, stacked height
+/// (line gaps included) + 4 px — exactly what [`edge_label`] fills.
+fn label_plate(galleys: &[Arc<epaint::Galley>], gap: f32) -> Vec2 {
     let total = galleys.iter().enumerate().fold(0.0_f32, |acc, (i, g)| {
         acc + g.size().y + f32::from(i > 0) * gap
     });
     let widest = galleys.iter().map(|g| g.size().x).fold(0.0_f32, f32::max);
-    let plate = ERect::from_center_size(at, Vec2::new(widest + 6.0, total + 4.0));
-    out.push(Shape::rect_filled(plate, 1.0, with_opacity(background, 80)));
-    let mut y = at.y - total / 2.0;
-    for galley in galleys {
-        let height = galley.size().y;
-        let pos = pos2(at.x, y);
-        out.push(galley_shape(Align2::CENTER_TOP, pos, galley));
-        y += height + gap;
+    Vec2::new(widest + 6.0, total + 4.0)
+}
+
+/// Place a label plate where nothing claimed is: slide it straight
+/// DOWN past every claim it still touches, claimed-order first, until
+/// clear — bounded rounds so even a degenerate pile terminates. The
+/// claim list is built in paint (scene) order, so the placement is
+/// deterministic for a given scene+viewport. Several arrows between
+/// one pair of boxes land on (near-)identical route midpoints after
+/// auto layout; dropping later plates below the earlier ones is what
+/// stacks their texts instead of merging them. A plate that cannot
+/// clear everything within the rounds keeps its last candidate —
+/// still closer to right than an always-at-midpoint paint.
+fn place_label_plate(desired: ERect, claimed: &[ERect]) -> ERect {
+    if claimed.is_empty() {
+        return desired;
     }
+    let mut rect = desired;
+    for _ in 0..16 {
+        let mut moved = false;
+        for claim in claimed {
+            if rect.intersects(*claim) {
+                rect = rect.translate(Vec2::new(0.0, claim.max.y - rect.min.y + LABEL_CLEAR_PX));
+                moved = true;
+            }
+        }
+        if !moved {
+            return rect;
+        }
+    }
+    rect
+}
+
+/// Claim the galley rects one layer painted (boundary names, element
+/// text): painted TEXT is as much a no-go zone for edge labels as the
+/// shapes under it are.
+fn claim_text(layer: &[Shape], claimed: &mut Vec<ERect>) {
+    claimed.extend(layer.iter().filter_map(|shape| match shape {
+        Shape::Text(text) => Some(text.visual_bounding_rect()),
+        _ => None,
+    }));
+}
+
+/// Claim an item's footprint: its box plus every galley it painted.
+/// A culled item painted nothing and claims nothing.
+fn claim_item(layer: &[Shape], rect: Rect, viewport: &Viewport, claimed: &mut Vec<ERect>) {
+    if layer.is_empty() {
+        return;
+    }
+    claimed.push(ERect::from_min_max(
+        to_pos((rect.x, rect.y), viewport),
+        to_pos((rect.x + rect.width, rect.y + rect.height), viewport),
+    ));
+    claim_text(layer, claimed);
 }
 
 fn galley_shape(anchor: Align2, pos: Pos2, galley: Arc<epaint::Galley>) -> Shape {
@@ -1334,5 +1419,83 @@ mod tests {
         // Degenerate (zero total length): the single vertex.
         let flat = vec![pos2(5.0, 5.0), pos2(5.0, 5.0)];
         assert_eq!(point_at(&flat, 0.5), Some(pos2(5.0, 5.0)));
+    }
+
+    #[test]
+    fn place_label_plate_clears_claims_downwards() {
+        // Untouched by a claim it does not touch: byte-identical spot.
+        let claim = erct(0.0, 0.0, 100.0, 40.0);
+        let clear = erct(200.0, 0.0, 100.0, 30.0);
+        assert_eq!(place_label_plate(clear, &[claim]), clear);
+        // Covered: dropped below the claim with the clearance gap.
+        let covered = erct(10.0, 20.0, 50.0, 40.0);
+        let placed = place_label_plate(covered, &[claim]);
+        assert_eq!(placed.min.y, 40.0 + LABEL_CLEAR_PX);
+        assert!(!placed.intersects(claim));
+        // A third plate STACKS below the second: the shared midpoint a
+        // pair of parallel arrows painted at is a claim too.
+        let third = place_label_plate(covered, &[claim, placed]);
+        assert!(third.min.y >= placed.max.y + LABEL_CLEAR_PX);
+        assert!(!third.intersects(placed) && !third.intersects(claim));
+    }
+
+    #[test]
+    fn parallel_arrow_labels_stack_instead_of_overlapping() {
+        // Auto layout routes several arrows between one pair of boxes
+        // through (near-)identical midpoints — the labels must not
+        // paint one on top of the other (the reported bug).
+        let mut s = scene();
+        let second = Edge {
+            id: Id::new("e2"),
+            label: Some("Sends".to_string()),
+            ..edge(vec![(175.0, 75.0), (900.0, 75.0)])
+        };
+        s.edges = vec![edge(vec![(175.0, 75.0), (900.0, 75.0)]), second];
+        let shapes = painted(&s, None);
+        let rect_of = |needle: &str| {
+            shapes
+                .iter()
+                .find_map(|shape| match shape {
+                    Shape::Text(text) if text.galley.text().contains(needle) => {
+                        Some(text.visual_bounding_rect())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no galley for {needle}"))
+        };
+        let first = rect_of("Uses");
+        let later = rect_of("Sends");
+        assert!(
+            !first.intersects(later),
+            "parallel labels overlap: {first:?} vs {later:?}"
+        );
+        assert!(later.min.y > first.min.y, "the later plate stacks below");
+    }
+
+    #[test]
+    fn label_over_a_box_drops_below_it() {
+        // A midpoint INSIDE a box: the label dodges the element's own
+        // plate instead of painting through its name and metadata.
+        let mut s = scene();
+        s.edges = vec![edge(vec![(50.0, 75.0), (300.0, 75.0)])];
+        let shapes = painted(&s, None);
+        // The fixture box spans world (0,0)..(350,150) at scale 1.
+        let tops: Vec<f32> = shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                Shape::Text(text)
+                    if text.galley.text().contains("Uses")
+                        || text.galley.text().contains("HTTPS") =>
+                {
+                    Some(text.visual_bounding_rect().min.y)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tops.len(), 2, "label + metadata lines painted");
+        assert!(
+            tops.iter().all(|y| *y > 150.0),
+            "both lines clear the box bottom (150): {tops:?}"
+        );
     }
 }

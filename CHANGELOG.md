@@ -91,6 +91,18 @@ release.
 - Delete/Backspace on a selected arrow now deletes the relationship; the
   waypoint-strip it used to perform belongs to Ctrl+Shift+K alone.
 
+### Fixed
+
+- Arrow labels no longer paint on top of each other. A relationship
+  label sits at its route midpoint, so several arrows between the same
+  pair of boxes — the shape auto layout routes produce — merged their
+  texts into one unreadable plate. Each label is now placed against
+  everything already painted and dropped straight down clear of it:
+  element boxes, element and boundary text, and the labels of earlier
+  arrows stack readably (deterministically, in view order). The label
+  stays a painted plate on the route, not a stored position — the
+  workspace format is untouched.
+
 ## [0.5.0] - 2026-11-26
 
 Phase 5R — the large-scale idiomatic-Rust refactor: the ten giant modules
