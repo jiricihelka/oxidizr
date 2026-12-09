@@ -1,10 +1,32 @@
-# RESUME — session checkpoint (updated 2026-12-09, **ON BRANCH `1-text-overlaps` (tracks origin, forked at `a340d2b`): GitHub issue #1 "Text overlaps" RESOLVED locally — edge-label dodge in `paint.rs`, gate green, committed below. NOT pushed (user's act). PHASE 7 CLOSED on main — waves M0…M7 all DONE (`f14b7b0` plan, `387f452` M0 … `a340d2b` close; no tag by design). Previous arcs: P6 CLOSED 2026-11-28 (`9c4a4bf`…`41f9ddf`, no tag); P5R CLOSED 2026-11-26, tag `v0.5.0` LOCAL. Never pushed — push/publish stay the user's call**)
+# RESUME — session checkpoint (updated 2026-12-09, **ON BRANCH `2-overlaping-text-in-diagram-name` (tracks origin; carries the merged issue-#1 fix via PR #8 `84d9452`): GitHub issue #2 "Overlaping text in diagram name" RESOLVED locally — boundary-name dodge in `paint.rs`, gate green, committed below. NOT pushed (user's act). PHASE 7 CLOSED on main — waves M0…M7 all DONE (`f14b7b0` plan, `387f452` M0 … `a340d2b` close; no tag by design). Previous arcs: P6 CLOSED 2026-11-28 (`9c4a4bf`…`41f9ddf`, no tag); P5R CLOSED 2026-11-26, tag `v0.5.0` LOCAL. Never pushed — push/publish stay the user's call**)
 
-## Current: issue #1 — "Text overlaps" (branch `1-text-overlaps`)
+## Current: issue #2 — "Overlaping text in diagram name" (this branch)
 
-Reported: several arrows between two objects get overlapping label
-texts under auto layout (shared route midpoints). Fix (viewer-only,
-no format touch — bless stays NO-OP):
+Reported: deployment-view node NAMES mash into each other. Root cause
+(reproduced headless, DSL of nested `deploymentNode`s + auto layout): a
+boundary frame is the member union + `BOUNDARY_PADDING`, so a nested
+frame shares the PARENT's top-left corner exactly — and
+`paint_boundary` painted both names at `corner + (6, 2)` → glyph over
+glyph. Fix (viewer-only, no format touch — bless stays NO-OP):
+
+- `paint.rs`: new PRE-PASS `boundary_titles` — lays out each visible
+  boundary's name block (label + metadata), processes frames OUTER
+  FIRST (area descending, ties by id — NOT scene order), and
+  `slide_title_right` shifts each deeper block straight RIGHT past
+  every placed name (bounded 16 rounds, `LABEL_CLEAR_PX` clearance).
+  Horizontal on purpose: the name must stay on its frame's top edge.
+  `paint_boundary` now just stamps the pre-placed shapes; the placed
+  rects still feed `claimed` (edge labels dodge them as before).
+- A single boundary per corner (the common case) is placed
+  BYTE-IDENTICALLY — all pre-existing tests and goldens passed
+  unedited.
+- Tests: `slide_title_right_clears_claims_downwards`-pair —
+  `slide_title_right_clears_placed_names` (unit: clear keeps corner,
+  shared corner lands claim-max.x + gap, cascade stacks) and
+  `nested_boundary_names_slide_past_each_other` (fixture with child
+  FIRST in scene order: parent keeps the corner, child name clears it).
+
+## Prior: issue #1 — "Text overlaps" (merged here via PR #8)
 
 - `paint.rs`: `paint_scene` keeps a `claimed: Vec<ERect>` occupancy
   list — element boxes + every painted galley (element/boundary text)
@@ -13,16 +35,13 @@ no format touch — bless stays NO-OP):
   slides the plate straight DOWN past every claim (bounded 16 rounds,
   deterministic in paint/scene order); the placed plate then claims
   its spot, so parallel arrows' labels STACK.
-- `edge_label` takes pre-laid galleys (measurement before placement);
-  `TextStyle` struct retired (box text uses `text_block`).
-- Tests: `place_label_plate_clears_claims_downwards` (unit),
-  `parallel_arrow_labels_stack_instead_of_overlapping` +
-  `label_over_a_box_drops_below_it` (integration over the paint
-  fixtures). Viewer suite green; FULL-form gate green.
+- Tests: `place_label_plate_clears_claims_downwards`,
+  `parallel_arrow_labels_stack_instead_of_overlapping`,
+  `label_over_a_box_drops_below_it`.
 - Deliberately NOT done (escalate only if the user asks): stored/
-  draggable label positions (format has `RelationshipView.x/y`, the
-  official UI uses them for manual placement — a bigger UX feature),
-  and de-overlap in exported raster is AUTOMATIC (same paint path).
+  draggable label positions — see "Post-7 backlog" in `plan/PLAN.md`
+  (the format has NO label x/y; the dial is `position` 0–100; note
+  `pitfalls/relationship-view-has-no-label-xy.md`).
 
 ## What P7 delivered (evidence in `build/PHASE_7.md` wave rows — do not re-derive)
 
