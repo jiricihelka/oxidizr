@@ -25,7 +25,7 @@
 //! - Below `MIN_TEXT_PX` text is skipped, and anything outside the
 //!   painted screen rect is culled — cheap paints at any zoom.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use epaint::emath::Align2;
@@ -73,8 +73,9 @@ pub(crate) const INSERT_DOT_PX: f32 = 3.0;
 /// selected edge — the reconnect grabs.
 pub(crate) const ENDPOINT_HANDLE_PX: f32 = 4.0;
 
-/// Minimum clearance in SCREEN px a shifted edge-label plate keeps from
-/// everything already claimed while de-overlapping.
+/// Minimum clearance in SCREEN px a shifted text keeps from everything
+/// already claimed: edge-label plates sliding DOWN ([`place_label_plate`])
+/// and boundary name blocks sliding RIGHT ([`slide_title_right`]).
 pub(crate) const LABEL_CLEAR_PX: f32 = 2.0;
 
 /// What the shell selects (id-based so the selection survives scene
@@ -140,9 +141,22 @@ pub fn paint_scene(
     // produce — STACK their texts instead of painting them into each
     // other. Paint order fixes the outcome: deterministic per scene.
     let mut claimed: Vec<ERect> = Vec::new();
+    // : Boundary NAMES get their own placement pass BEFORE the frame
+    // loop: a nested frame's rect is its member union + pad, so the
+    // top-left child shares the parent's top-left CORNER — painting both
+    // names at that corner mashes their glyphs (issue #2). Outer frames
+    // are placed first and keep the corner; every deeper name SLIDES
+    // RIGHT along the shared edge past the names already placed.
+    let titles = boundary_titles(&scene.boundaries, viewport, fonts, options);
     for boundary in &scene.boundaries {
         layer.clear();
-        paint_boundary(&mut layer, boundary, viewport, fonts, options);
+        paint_boundary(
+            &mut layer,
+            boundary,
+            viewport,
+            titles.get(boundary.id.as_str()),
+            options,
+        );
         claim_text(&layer, &mut claimed);
         split_text(&mut layer, &mut geometry, &mut text);
     }
@@ -207,7 +221,7 @@ fn paint_boundary(
     out: &mut Vec<Shape>,
     boundary: &Boundary,
     viewport: &Viewport,
-    fonts: &mut FontsView<'_>,
+    title: Option<&Vec<Shape>>,
     options: &PaintOptions<'_>,
 ) {
     let screen_rect = to_rect(boundary.rect, viewport);
@@ -221,25 +235,105 @@ fn paint_boundary(
         viewport,
     );
     stroke_polygon(out, &rect_points(screen_rect), stroke, boundary.border);
-    let px = scaled_px(boundary.font_size, viewport);
-    if px < MIN_TEXT_PX {
-        return;
+    // The name block was laid out and de-overlapped up-front (see
+    // [`boundary_titles`]) — here it only joins the layer.
+    if let Some(shapes) = title {
+        out.extend(shapes.iter().cloned());
     }
-    let ink = with_opacity(
-        parse_color(&boundary.color).unwrap_or(FALLBACK_INK),
-        boundary.opacity,
-    );
-    let mut y = screen_rect.min.y + 2.0;
-    for line in [Some(boundary.label.as_str()), boundary.metadata.as_deref()]
-        .into_iter()
-        .flatten()
-    {
-        let galley = fonts.layout_no_wrap(line.to_owned(), FontId::proportional(px), ink);
-        let height = galley.size().y;
-        let pos = pos2(screen_rect.min.x + 6.0, y);
-        out.push(galley_shape(Align2::LEFT_TOP, pos, galley));
-        y += height + 1.0;
+}
+
+/// Lay out every visible boundary's name block (label + metadata) and
+/// place the blocks so no two mash: frames are placed OUTER FIRST (area
+/// descending — a parent frame contains its children, so it is always
+/// the larger), each block starting at its frame's top-left corner and
+/// SLIDING RIGHT past every name already placed. The corner itself is
+/// the official position and the shared-corner geometry (a nested frame
+/// unions to the parent's edge) is what overlaps — the slide only ever
+/// moves a name that would otherwise paint glyph-over-glyph. Ties on
+/// area break by id, placement depends only on the scene + viewport, and
+/// a scene with one boundary per corner is placed byte-identically.
+fn boundary_titles(
+    boundaries: &[Boundary],
+    viewport: &Viewport,
+    fonts: &mut FontsView<'_>,
+    options: &PaintOptions<'_>,
+) -> HashMap<String, Vec<Shape>> {
+    let mut order: Vec<&Boundary> = boundaries
+        .iter()
+        .filter(|boundary| {
+            visible(to_rect(boundary.rect, viewport), options.screen)
+                && scaled_px(boundary.font_size, viewport) >= MIN_TEXT_PX
+        })
+        .collect();
+    order.sort_by(|a, b| {
+        (b.rect.width * b.rect.height)
+            .total_cmp(&(a.rect.width * a.rect.height))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let mut placed: Vec<ERect> = Vec::new();
+    let mut out: HashMap<String, Vec<Shape>> = HashMap::new();
+    for boundary in order {
+        let screen_rect = to_rect(boundary.rect, viewport);
+        let px = scaled_px(boundary.font_size, viewport);
+        let ink = with_opacity(
+            parse_color(&boundary.color).unwrap_or(FALLBACK_INK),
+            boundary.opacity,
+        );
+        let galleys: Vec<Arc<epaint::Galley>> =
+            [Some(boundary.label.as_str()), boundary.metadata.as_deref()]
+                .into_iter()
+                .flatten()
+                .map(|line| fonts.layout_no_wrap(line.to_owned(), FontId::proportional(px), ink))
+                .collect();
+        if galleys.is_empty() {
+            continue;
+        }
+        let x = screen_rect.min.x + 6.0;
+        let mut y = screen_rect.min.y + 2.0;
+        let mut desired = ERect::NOTHING;
+        let mut rows: Vec<(f32, Arc<epaint::Galley>)> = Vec::with_capacity(galleys.len());
+        for galley in galleys {
+            let size = galley.size();
+            desired = desired.union(ERect::from_min_size(pos2(x, y), size));
+            rows.push((y, galley));
+            y += size.y + 1.0;
+        }
+        let shift = slide_title_right(desired, &placed);
+        placed.push(desired.translate(Vec2::new(shift, 0.0)));
+        out.insert(
+            boundary.id.clone(),
+            rows.into_iter()
+                .map(|(row, galley)| galley_shape(Align2::LEFT_TOP, pos2(x + shift, row), galley))
+                .collect(),
+        );
     }
+    out
+}
+
+/// How far RIGHT a name block must slide to clear every placed name:
+/// bounded rounds over the claims (the same termination discipline as
+/// [`place_label_plate`], and for the same reason — a degenerate pile
+/// must not spin). Straight-HORIZONTAL, so the name stays on its
+/// frame's top edge: sliding it down would drop it into the frame's own
+/// children, where it belongs even less.
+fn slide_title_right(desired: ERect, claimed: &[ERect]) -> f32 {
+    let mut shift = 0.0_f32;
+    for _ in 0..16 {
+        let mut moved = false;
+        for claim in claimed {
+            if desired.translate(Vec2::new(shift, 0.0)).intersects(*claim) {
+                let next = claim.max.x - desired.min.x + LABEL_CLEAR_PX;
+                if next > shift {
+                    shift = next;
+                    moved = true;
+                }
+            }
+        }
+        if !moved {
+            return shift;
+        }
+    }
+    shift
 }
 
 fn paint_item(
@@ -1497,5 +1591,109 @@ mod tests {
             tops.iter().all(|y| *y > 150.0),
             "both lines clear the box bottom (150): {tops:?}"
         );
+    }
+
+    #[test]
+    fn slide_title_right_clears_placed_names() {
+        // A name that touches nothing keeps its corner exactly.
+        let claim = erct(0.0, 0.0, 100.0, 30.0);
+        let clear = erct(200.0, 5.0, 60.0, 30.0);
+        assert_eq!(slide_title_right(clear, &[claim]), 0.0);
+        // A name sharing the claim's corner slides right past it, to the
+        // claim's trailing edge + clearance.
+        let shared = erct(6.0, 2.0, 80.0, 20.0);
+        let shift = slide_title_right(shared, &[claim]);
+        assert_eq!(shift, claim.max.x - shared.min.x + LABEL_CLEAR_PX);
+        assert!(!shared.translate(Vec2::new(shift, 0.0)).intersects(claim));
+        // A cascade of names on the same corner STACKS rightwards.
+        let second = erct(6.0, 2.0, 80.0, 20.0).translate(Vec2::new(shift, 0.0));
+        let third = slide_title_right(erct(6.0, 2.0, 80.0, 20.0), &[claim, second]);
+        assert_eq!(third, second.max.x - 6.0 + LABEL_CLEAR_PX);
+    }
+
+    #[test]
+    fn nested_boundary_names_slide_past_each_other() {
+        // Issue #2: a nested frame unions to the parent's edge, so the
+        // top-left child SHARES the parent's corner — both names used to
+        // paint at the same pixels and mash (the reported deployment
+        // view overlap).
+        let mut s = scene();
+        s.items.clear();
+        s.edges.clear();
+        let parent = Boundary {
+            id: "deployment:parent".to_string(),
+            label: "Production infrastructure".to_string(),
+            metadata: Some("[Deployment Node]".to_string()),
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 900.0,
+                height: 900.0,
+            },
+            ..boundary_fixture()
+        };
+        let child = Boundary {
+            id: "deployment:child".to_string(),
+            label: "Dispatcher workstation".to_string(),
+            metadata: Some("[Deployment Node]".to_string()),
+            rect: Rect {
+                x: 20.0,
+                y: 20.0,
+                width: 430.0,
+                height: 230.0,
+            },
+            ..boundary_fixture()
+        };
+        // Scene order puts the CHILD first: placement must sort the
+        // frames (outer first), not trust it — the parent keeps the
+        // corner and the child's name slides right of the parent's.
+        s.boundaries = vec![child, parent];
+        let shapes = painted(&s, None);
+        let rect_of = |needle: &str| {
+            shapes
+                .iter()
+                .find_map(|shape| match shape {
+                    Shape::Text(text) if text.galley.text().contains(needle) => {
+                        Some(text.visual_bounding_rect())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no galley for {needle}"))
+        };
+        let outer = rect_of("Production infrastructure");
+        let inner = rect_of("Dispatcher workstation");
+        assert!(
+            !outer.intersects(inner),
+            "nested names overlap: {outer:?} vs {inner:?}"
+        );
+        assert!(
+            inner.min.x > outer.max.x,
+            "the nested name slid right of the outer frame's name: {outer:?} {inner:?}"
+        );
+    }
+
+    /// A deployment-node frame with no members' styling — the fields
+    /// the fixture scenes override wholesale.
+    fn boundary_fixture() -> Boundary {
+        Boundary {
+            kind: BoundaryKind::DeploymentNode,
+            id: String::new(),
+            label: String::new(),
+            metadata: None,
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 100.0,
+            },
+            members: Vec::new(),
+            background: "#ffffff".to_string(),
+            stroke: "#888888".to_string(),
+            stroke_width: 2,
+            border: LineStyle::Solid,
+            color: "#555555".to_string(),
+            font_size: 24,
+            opacity: 100,
+        }
     }
 }

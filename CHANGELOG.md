@@ -102,6 +102,14 @@ release.
   arrows stack readably (deterministically, in view order). The label
   stays a painted plate on the route, not a stored position — the
   workspace format is untouched.
+- Deployment-node (and any nested boundary) NAMES no longer paint on top
+  of each other. A boundary frame is its member union plus padding, so a
+  nested node's frame shares the parent's top-left corner exactly — and
+  both names were painted at that corner, mashing them into one
+  unreadable line. Names are now placed outer frame first, each deeper
+  name sliding right along the shared top edge clear of the names
+  already placed (deterministically, largest frame first). Like the
+  arrow-label fix this is pure paint: the workspace format is untouched.
 
 ## [0.5.0] - 2026-11-26
 
