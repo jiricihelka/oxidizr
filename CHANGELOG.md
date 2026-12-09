@@ -75,6 +75,13 @@ release.
   description above and becomes visible with the help-overlay and
   documentation waves too. The headless library and
   CLI dependency trees are unchanged.
+- The Automatic layout dialog explains itself. Hovering "Route vertices"
+  now says what the option does: checked, the engine bends the arrows
+  around the boxes too; unchecked, it places only the boxes and the
+  arrows stay straight. And the greyed Align/Space buttons say on hover
+  what ENABLES them — a canvas selection of at least two boxes (Align)
+  or three (Space) — instead of only what they do, so they no longer
+  invite the futile hunt through the dialog's own controls.
 
 ### Changed
 

@@ -1,35 +1,46 @@
-# RESUME — session checkpoint (updated 2026-12-09, **ON BRANCH `3-wrong-validation-in-automatic-layout` (tracks origin; carries the merged issue-#1/#2 fixes via PRs #8/#9): GitHub issue #3 "Wrong validation in Automatic Layout" RESOLVED locally — the layout dialog writes its state back (numbers survive typing) and its separation fields take digits only, gate green, committed below. NOT pushed (user's act). PHASE 7 CLOSED on main — waves M0…M7 all DONE (`f14b7b0` plan, `387f452` M0 … `a340d2b` close; no tag by design). Previous arcs: P6 CLOSED 2026-11-28 (`9c4a4bf`…`41f9ddf`, no tag); P5R CLOSED 2026-11-26, tag `v0.5.0` LOCAL. Never pushed — push/publish stay the user's call**)
+# RESUME — session checkpoint (updated 2026-12-09, **ON BRANCH `4-unable-to-uncheck-route-verticies-unable-to-press-buttons-in-auto-layout` (tracks origin; cut from main AFTER PR #10, so it CARRIES the merged issue-#1/#2/#3 fixes): GitHub issue #4 RESOLVED locally — "cannot uncheck Route vertices" was the #3 re-seed bug (already fixed via PR #10; re-verified nothing else re-seeds), and the dialog now explains itself: hover text on "Route vertices" + disabled-hover reasons on the Align/Space buttons. Gate green, committed below. NOT pushed (user's act). PHASE 7 CLOSED on main — waves M0…M7 all DONE; previous arcs: P6 CLOSED 2026-11-28, P5R CLOSED 2026-11-26, tag `v0.5.0` LOCAL. Never pushed — push/publish stay the user's call**)
 
-## Current: issue #3 — "Wrong validation in Automatic Layout" (this branch)
+## Current: issue #4 — un-uncheckable checkbox / disabled buttons (this branch)
 
-Reported: "should allow to write numbers and forbid any other chars.
-Currently I can write anything but numbers." Literally TRUE — TWO bugs
-in the layout dialog (`shell/actions.rs`, gui-gated):
+Reported: the "Route vertices" checkbox cannot be unchecked, its purpose
+is unclear, and some dialog buttons are disabled with no way to enable
+them. Findings + fixes (all `shell/actions.rs`, gui-gated):
 
-1. **Numbers could not be entered.** The dialog ran on
-   `let mut params = self.layout_params;` per frame with NO general
-   write-back (Apply/Remember cached only), so repaints re-seed it.
-   `DragValue` updates live (`update_while_editing` default true): a
-   digit moves the value, the re-seed mismatches `EditState.value`, egui
-   resets the buffer — the digit dies keystroke by keystroke. Letters
-   never parse, so they survived. Fix: `self.layout_params = params;`
-   right after the widget row; Apply/Remember stay the RUN/PERSIST
-   moments (`run_layout` never re-seeds — verified).
-2. **Nothing else was forbidden.** `integer_drag` (salt-keyed, ids via
-   `ui.data` temp) filters `Event::Text`/`Event::Paste` to all-ASCII-
-   digits — BEFORE `ui.add` (TextEdit consumes events during its own
-   pass; post-add retain is one keystroke late), gated on the PREVIOUS
-   frame's focus. Keys/pointer/drag flow through.
+- **Un-uncheckable = the #3 re-seed bug** (dialog edits never written
+  back, repaint reverted them) — FIXED ALREADY by PR #10, which this
+  branch carries. Re-verified here: `seed_layout_params` fires only on
+  startup / workspace take-over / view switch — NOT in the
+  `edit_current_view` or `run_model_edit` funnels (they only
+  `rebuild_scene`), so the checkbox now survives Apply and "Remember in
+  view".
+- **"Don't understand what this option should do"** → the checkbox got
+  hover text: checked = the engine also adds arrow bend points so edges
+  avoid the boxes; unchecked = boxes only, arrows stay straight
+  (matches `generate_vertices`, layout.rs).
+- **"Buttons disabled, nothing enables them"** → Align needs >=2
+  selected boxes, Space >=3 — the hover tips said WHAT they do, never
+  WHAT ENABLES them; added `on_disabled_hover_text` ("select at least
+  two/three boxes"). "Remember in view" already explained itself.
+  Align/Space are CANVAS-selection driven — no dialog setting can ever
+  enable them, which is exactly the user's dead end.
 
-Both fixes verified by the shell's first WIDGET test
-(`integer_drag_types_digits_and_eats_letters`: headless `egui::Context`
-`run_ui` frames, `request_focus`, Backspaces + typed digits update the
-value 100→4→42, letters/paste never enter the buffer) plus the predicate
-test `integer_edit_takes_digits_and_refuses_the_rest`. They RUN via
-`cargo test -p oxidizr-viewer --features gui` (headless); the gui leg
-lints them; the plain `test` leg never compiles gui. All egui mechanics
-paid in `pitfalls/egui-dragvalue-digit-filter.md` (lock NOT re-entrant,
-`drop_without_applying_deltas`, filter timing, …).
+CHANGELOG: one Added entry (dialog explains itself). No new test — the
+write-back mechanism is covered by the #3 widget tests, this change is
+pure help text; `too_many_lines` got the house-style justified allow.
+
+## Prior: issue #3 — "Wrong validation in Automatic Layout" (merged via PR #10)
+
+"I can write anything but numbers" was TWO bugs: the per-frame dialog
+copy with no write-back (repaints re-seed; the live-updating
+`DragValue` edit buffer is wiped by the value mismatch → typed digits
+die keystroke by keystroke, letters never parse so they sit in the
+field) + no character gate. Fixed by `self.layout_params = params;` in
+the dialog body + `integer_drag` (pre-widget `Text`/`Paste` digit
+filter, previous-frame focus flag in `ui.data` temp). Headless widget
+tests (`egui::Context::run_ui` frames + `drop_without_applying_deltas`)
+drive the real widget: digits update 100→4→42, letters/paste never
+enter. Egui mechanics paid in `pitfalls/egui-dragvalue-digit-filter.md`
+(context lock NOT re-entrant, `Id::unique`, filter-before-widget, …).
 
 ## Prior: issue #2 — "Overlaping text in diagram name" (merged here via PR #9)
 
