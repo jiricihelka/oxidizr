@@ -1,22 +1,28 @@
-# RESUME — session checkpoint (updated 2026-12-09, **PHASE 7 CLOSED — waves M0…M7 all DONE and committed (`f14b7b0` plan, `387f452` M0 … `a340d2b` close commit; no tag by design). Previous arcs: P6 CLOSED 2026-11-28 (`9c4a4bf`…`41f9ddf`, no tag); P5R CLOSED 2026-11-26, tag `v0.5.0` LOCAL. Never pushed — push/publish stay the user's call**)
+# RESUME — session checkpoint (updated 2026-12-09, **ON BRANCH `1-text-overlaps` (tracks origin, forked at `a340d2b`): GitHub issue #1 "Text overlaps" RESOLVED locally — edge-label dodge in `paint.rs`, gate green, committed below. NOT pushed (user's act). PHASE 7 CLOSED on main — waves M0…M7 all DONE (`f14b7b0` plan, `387f452` M0 … `a340d2b` close; no tag by design). Previous arcs: P6 CLOSED 2026-11-28 (`9c4a4bf`…`41f9ddf`, no tag); P5R CLOSED 2026-11-26, tag `v0.5.0` LOCAL. Never pushed — push/publish stay the user's call**)
 
-## Open threads (2026-12-09)
+## Current: issue #1 — "Text overlaps" (branch `1-text-overlaps`)
 
-- **Issue #1 "Text overlaps" is FIXED on branch `1-text-overlaps`**
-  (commit `537c64e`, branched from `a340d2b`, ahead 1, NOT pushed):
-  paint-time label dodge — element boxes + painted text claim rects,
-  each edge-label plate drops straight down clear of its claims
-  (deterministic, `place_label_plate` in `paint.rs`); 3 new tests,
-  viewer suite + FULL gate green, bless NO-OP. Merging closes #1
-  (message carries `fix #1`). NOTE: that branch's commits also update
-  the journals (RESUME) — expect a trivial conflict when merging.
-- **Approved todo, explicitly NOT implemented: manual relationship-label
-  placement along the route** (drag → `RelationshipView.position` 0–100,
-  the ONLY label dial the format has — NO x/y exists, verified against
-  the pinned `RelationshipView.java`; note
-  `notes/pitfalls/relationship-view-has-no-label-xy.md`). Full item:
-  PLAN.md "Post-7 backlog". Prereq when it starts: scene honors the
-  per-view `position` (reads the STYLE value only today).
+Reported: several arrows between two objects get overlapping label
+texts under auto layout (shared route midpoints). Fix (viewer-only,
+no format touch — bless stays NO-OP):
+
+- `paint.rs`: `paint_scene` keeps a `claimed: Vec<ERect>` occupancy
+  list — element boxes + every painted galley (element/boundary text)
+  claim space; each edge label lays out its galleys FIRST, sizes the
+  plate (`label_plate` = old look exactly), and `place_label_plate`
+  slides the plate straight DOWN past every claim (bounded 16 rounds,
+  deterministic in paint/scene order); the placed plate then claims
+  its spot, so parallel arrows' labels STACK.
+- `edge_label` takes pre-laid galleys (measurement before placement);
+  `TextStyle` struct retired (box text uses `text_block`).
+- Tests: `place_label_plate_clears_claims_downwards` (unit),
+  `parallel_arrow_labels_stack_instead_of_overlapping` +
+  `label_over_a_box_drops_below_it` (integration over the paint
+  fixtures). Viewer suite green; FULL-form gate green.
+- Deliberately NOT done (escalate only if the user asks): stored/
+  draggable label positions (format has `RelationshipView.x/y`, the
+  official UI uses them for manual placement — a bigger UX feature),
+  and de-overlap in exported raster is AUTOMATIC (same paint path).
 
 ## What P7 delivered (evidence in `build/PHASE_7.md` wave rows — do not re-derive)
 
