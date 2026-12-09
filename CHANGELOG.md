@@ -110,6 +110,17 @@ release.
   name sliding right along the shared top edge clear of the names
   already placed (deterministically, largest frame first). Like the
   arrow-label fix this is pure paint: the workspace format is untouched.
+- The Automatic layout dialog now lets you type numbers — and only
+  numbers. Both halves of the report are fixed. The dialog had kept its
+  parameters in a copy that was never written back, so the next repaint
+  undid every edit; because the spin boxes update live while typing,
+  that undo wiped each digit as it was typed, while a letter (which
+  never parses, so never updates) just sat in the field — literally
+  "anything but numbers". The dialog now updates its state as you type
+  (Apply and "Remember in view" stay the moments that run the engine
+  and persist), and the rank/node/edge separation fields reject every
+  typed or pasted character that is not a digit. Dragging a value and
+  the navigation keys are untouched.
 
 ## [0.5.0] - 2026-11-26
 

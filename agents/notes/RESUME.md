@@ -1,6 +1,37 @@
-# RESUME — session checkpoint (updated 2026-12-09, **ON BRANCH `2-overlaping-text-in-diagram-name` (tracks origin; carries the merged issue-#1 fix via PR #8 `84d9452`): GitHub issue #2 "Overlaping text in diagram name" RESOLVED locally — boundary-name dodge in `paint.rs`, gate green, committed below. NOT pushed (user's act). PHASE 7 CLOSED on main — waves M0…M7 all DONE (`f14b7b0` plan, `387f452` M0 … `a340d2b` close; no tag by design). Previous arcs: P6 CLOSED 2026-11-28 (`9c4a4bf`…`41f9ddf`, no tag); P5R CLOSED 2026-11-26, tag `v0.5.0` LOCAL. Never pushed — push/publish stay the user's call**)
+# RESUME — session checkpoint (updated 2026-12-09, **ON BRANCH `3-wrong-validation-in-automatic-layout` (tracks origin; carries the merged issue-#1/#2 fixes via PRs #8/#9): GitHub issue #3 "Wrong validation in Automatic Layout" RESOLVED locally — the layout dialog writes its state back (numbers survive typing) and its separation fields take digits only, gate green, committed below. NOT pushed (user's act). PHASE 7 CLOSED on main — waves M0…M7 all DONE (`f14b7b0` plan, `387f452` M0 … `a340d2b` close; no tag by design). Previous arcs: P6 CLOSED 2026-11-28 (`9c4a4bf`…`41f9ddf`, no tag); P5R CLOSED 2026-11-26, tag `v0.5.0` LOCAL. Never pushed — push/publish stay the user's call**)
 
-## Current: issue #2 — "Overlaping text in diagram name" (this branch)
+## Current: issue #3 — "Wrong validation in Automatic Layout" (this branch)
+
+Reported: "should allow to write numbers and forbid any other chars.
+Currently I can write anything but numbers." Literally TRUE — TWO bugs
+in the layout dialog (`shell/actions.rs`, gui-gated):
+
+1. **Numbers could not be entered.** The dialog ran on
+   `let mut params = self.layout_params;` per frame with NO general
+   write-back (Apply/Remember cached only), so repaints re-seed it.
+   `DragValue` updates live (`update_while_editing` default true): a
+   digit moves the value, the re-seed mismatches `EditState.value`, egui
+   resets the buffer — the digit dies keystroke by keystroke. Letters
+   never parse, so they survived. Fix: `self.layout_params = params;`
+   right after the widget row; Apply/Remember stay the RUN/PERSIST
+   moments (`run_layout` never re-seeds — verified).
+2. **Nothing else was forbidden.** `integer_drag` (salt-keyed, ids via
+   `ui.data` temp) filters `Event::Text`/`Event::Paste` to all-ASCII-
+   digits — BEFORE `ui.add` (TextEdit consumes events during its own
+   pass; post-add retain is one keystroke late), gated on the PREVIOUS
+   frame's focus. Keys/pointer/drag flow through.
+
+Both fixes verified by the shell's first WIDGET test
+(`integer_drag_types_digits_and_eats_letters`: headless `egui::Context`
+`run_ui` frames, `request_focus`, Backspaces + typed digits update the
+value 100→4→42, letters/paste never enter the buffer) plus the predicate
+test `integer_edit_takes_digits_and_refuses_the_rest`. They RUN via
+`cargo test -p oxidizr-viewer --features gui` (headless); the gui leg
+lints them; the plain `test` leg never compiles gui. All egui mechanics
+paid in `pitfalls/egui-dragvalue-digit-filter.md` (lock NOT re-entrant,
+`drop_without_applying_deltas`, filter timing, …).
+
+## Prior: issue #2 — "Overlaping text in diagram name" (merged here via PR #9)
 
 Reported: deployment-view node NAMES mash into each other. Root cause
 (reproduced headless, DSL of nested `deploymentNode`s + auto layout): a
